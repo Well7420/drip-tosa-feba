@@ -8,6 +8,8 @@
 
 2D-гра про графіті та стелс. Мер Бетонов запустив програму «Чистий фасад», а ти — райтер із руху під знаком бірюзового лисеняти **ТОСА ФЕБА**.
 
+**[▶ Грати в браузері](https://well7420.github.io/drip-tosa-feba/)**
+
 **Запуск:** подвійний клік по `index.html` (Chrome, Edge, Firefox). Встановлення та сервер не потрібні.
 
 ## Керування
@@ -107,6 +109,8 @@
 
 2D-игра про граффити и стелс. Мэр Бетонов запустил программу «Чистый фасад», а ты — райтер из движения под знаком бирюзового лисёнка **ТОСА ФЕБА**.
 
+**[▶ Играть в браузере](https://well7420.github.io/drip-tosa-feba/)**
+
 **Запуск:** двойной клик по `index.html` (Chrome, Edge, Firefox). Установка и сервер не нужны.
 
 ## Управление
@@ -205,6 +209,8 @@
 # DRIP — night shift
 
 A 2D graffiti stealth game. Mayor Betonov has launched the “Clean Façade” programme, and you are a writer in the crew marked by the turquoise fox, **TOSA FEBA**.
+
+**[▶ Play in the browser](https://well7420.github.io/drip-tosa-feba/)**
 
 **To play:** double-click `index.html` (Chrome, Edge, Firefox). No installation or server needed.
 
