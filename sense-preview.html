@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Чутьё (Q) — сравнение вариантов</title>
+<style>
+  body { margin: 0; padding: 16px; background: #100e17; color: #e8e6f0; font: 15px system-ui, sans-serif; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  button { font: inherit; color: inherit; background: #262333; border: 1px solid #3a3650; border-radius: 16px; padding: 6px 14px; cursor: pointer; }
+  button.on { background: #12c4ff; border-color: #12c4ff; color: #06121a; }
+  p { margin: 0 0 12px; color: #a9a6b8; }
+  main { display: grid; gap: 12px; max-width: 1280px; }
+  main.all { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); max-width: none; }
+  figure { margin: 0; }
+  canvas { width: 100%; display: block; border-radius: 8px; cursor: crosshair; touch-action: none; }
+  figcaption { margin-top: 4px; }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<p>Зажми мышь на стене и крась: подсказка обновляется сразу. Цифры 0–5 переключают вариант, A — показать все.</p>
+<main id="main"></main>
+
+<script src="js/settings.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/designs.js"></script>
+<script src="js/paint.js"></script>
+<script src="js/levels.js"></script>
+<script>
+'use strict';
+{ // свой блок: имена не пересекаются со скриптами игры
+// ---------- контуры пятен: копия из js/main.js ----------
+const EDGES = ['', 'LT', 'TR', 'LR', 'RB', 'LTRB', 'TB', 'LB', 'BL', 'BT', 'TRBL', 'BR', 'RL', 'RT', 'TL', ''];
+function blobPath(on) {
+  const W = GW + 2, H = GH + 2, mask = new Uint8Array(W * H), field = new Float32Array(W * H), path = new Path2D();
+  for (let i = 0; i < GW * GH; i++) if (on(i)) mask[(Math.floor(i / GW) + 1) * W + i % GW + 1] = 1;
+  for (let y = 1; y < H - 1; y++)
+    for (let x = 1, i = y * W + 1; x < W - 1; x++, i++) {
+      const v = (mask[i] * 4 + (mask[i - 1] + mask[i + 1] + mask[i - W] + mask[i + W]) * 2 + mask[i - W - 1] + mask[i - W + 1] + mask[i + W - 1] + mask[i + W + 1]) / 16;
+      field[i] = mask[i] ? Math.max(0.6, v) : Math.min(0.4, v);
+    }
+  const next = new Map();
+  for (let y = 0; y < H - 1; y++)
+    for (let x = 0, i = y * W; x < W - 1; x++, i++) {
+      const way = EDGES[mask[i] | mask[i + 1] << 1 | mask[i + W + 1] << 2 | mask[i + W] << 3];
+      if (!way) continue;
+      const side = { T: i * 2, B: (i + W) * 2, L: i * 2 + 1, R: (i + 1) * 2 + 1 };
+      for (let k = 0; k < way.length; k += 2) next.set(side[way[k]], side[way[k + 1]]);
+    }
+  const point = e => {
+    const i = e >> 1, down = e & 1, t = (0.5 - field[i]) / (field[i + (down ? W : 1)] - field[i]);
+    return [(i % W + (down ? 0 : t) - 0.5) * CELL, (Math.floor(i / W) + (down ? t : 0) - 0.5) * CELL];
+  };
+  while (next.size) {
+    const loop = [];
+    for (let e = next.keys().next().value; next.has(e);) {
+      const to = next.get(e);
+      next.delete(e);
+      loop.push(point(e));
+      e = to;
+    }
+    const mid = k => { const a = loop.at(k), b = loop[(k + 1) % loop.length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+    path.moveTo(...mid(-1));
+    loop.forEach((q, k) => path.quadraticCurveTo(...q, ...mid(k)));
+    path.closePath();
+  }
+  return path;
+}
+
+// ---------- узоры ----------
+function tile(size, draw) {
+  const t = document.createElement('canvas');
+  t.width = t.height = size;
+  const c = t.getContext('2d');
+  draw(c);
+  return c.createPattern(t, 'repeat');
+}
+function stripes(color, ground, step, width, cross) {
+  return tile(step, c => {
+    if (ground) { c.fillStyle = ground; c.fillRect(0, 0, step, step); }
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.beginPath();
+    for (const x of [-step, 0, step]) {
+      c.moveTo(x - step, step * 2); c.lineTo(x + step * 2, -step);
+      if (cross) { c.moveTo(x - step, -step); c.lineTo(x + step * 2, step * 2); }
+    }
+    c.stroke();
+  });
+}
+// растр в шахматном порядке
+const dots = (color, step, r) => tile(step, c => {
+  c.fillStyle = color;
+  for (const [x, y] of [[0.25, 0.25], [0.75, 0.75]]) { c.beginPath(); c.arc(x * step, y * step, r, 0, 7); c.fill(); }
+});
+
+const CYAN = '#2ff3ff', YELLOW = '#ffd60a';
+const fill = (c, path, style, alpha = 1) => { c.globalAlpha = alpha; c.fillStyle = style; c.fill(path, 'evenodd'); c.globalAlpha = 1; };
+const line = (c, path, color, width, glow = 0, dash = []) => {
+  c.save();
+  c.strokeStyle = color; c.lineWidth = width; c.lineJoin = c.lineCap = 'round';
+  c.shadowColor = color; c.shadowBlur = glow; c.setLineDash(dash);
+  c.stroke(path);
+  c.restore();
+};
+
+const thinStripes = stripes(YELLOW, 'rgba(48,32,8,0.94)', 16, 6);
+const softDots = dots(YELLOW, 10, 2.2);
+const chalkThin = stripes('rgba(255,214,10,0.9)', null, 14, 1.6);
+const chalkEmpty = stripes('rgba(160,250,255,0.9)', null, 8, 1.6, true);
+
+// dim — насколько притушена стена; draw рисует пятна: empty — пусто, thin — мало краски
+const VARIANTS = [
+  { name: '0. Как сейчас', dim: 0.6, draw(c, empty, thin, both) {
+    fill(c, both, thinStripes); line(c, both, YELLOW, 2);
+    fill(c, empty, CYAN); line(c, empty, CYAN, 2);
+  } },
+  { name: '1. Растр', dim: 0.3, draw(c, empty, thin) {
+    line(c, thin, 'rgba(10,8,18,0.7)', 3.5); fill(c, thin, softDots); line(c, thin, YELLOW, 1.2);
+    fill(c, empty, CYAN, 0.38); line(c, empty, 'rgba(10,8,18,0.7)', 4); line(c, empty, CYAN, 2);
+  } },
+  { name: '2. Неоновый контур', dim: 0.4, draw(c, empty, thin) {
+    fill(c, thin, YELLOW, 0.12); line(c, thin, YELLOW, 2.5, 10);
+    fill(c, empty, CYAN, 0.2); line(c, empty, CYAN, 3, 14); line(c, empty, '#eaffff', 1);
+  } },
+  { name: '3. Рентген', dim: 0.82, pulse: true, draw(c, empty, thin) {
+    for (const [path, color, alpha] of [[thin, YELLOW, 0.4], [empty, CYAN, 0.75]]) {
+      c.save(); c.filter = 'blur(9px)'; fill(c, path, color, alpha); c.restore();
+      c.save(); c.filter = 'blur(2px)'; fill(c, path, color, alpha); c.restore();
+    }
+  } },
+  { name: '4. Мел', dim: 0.45, draw(c, empty, thin) {
+    for (const [path, color, hatch] of [[thin, '#ffe878', chalkThin], [empty, '#c8fbff', chalkEmpty]]) {
+      fill(c, path, hatch);
+      line(c, path, color, 2.4, 0, [11, 6, 3, 6]);
+      c.save(); c.translate(1.5, -1.5); c.globalAlpha = 0.45; line(c, path, color, 1.2, 0, [17, 9]); c.restore();
+    }
+  } },
+  { name: '5. Микс: контур + растр', dim: 0.4, draw(c, empty, thin) {
+    fill(c, thin, softDots); line(c, thin, YELLOW, 2.2, 8);
+    fill(c, empty, CYAN, 0.28); line(c, empty, CYAN, 3, 14); line(c, empty, '#eaffff', 1);
+  } },
+];
+
+// ---------- стена с недокрашенной работой ----------
+const spot = localizeSpot(LEVELS.flatMap(l => l.spots).find(s => s.kind === 'piece'));
+const p = new Painting(spot);
+
+function prepare() {
+  const c = p.ctx;
+  c.drawImage(p.guide, 0, 0);
+  c.globalCompositeOperation = 'destination-out';
+  // дыры (пусто) и проплешины (мало краски); места одни и те же при каждом открытии
+  let seed = 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const inside = [...p.target.keys()].filter(i => p.target[i]);
+  for (let n = 0; n < 26; n++) {
+    const i = inside[Math.floor(rnd() * inside.length)], x = i % GW * CELL, y = Math.floor(i / GW) * CELL;
+    const r = 14 + rnd() * 46, strength = n % 2 ? 1 : 0.75;
+    const g = c.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(0,0,0,${strength})`);
+    g.addColorStop(0.7, `rgba(0,0,0,${strength})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g;
+    c.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  c.globalCompositeOperation = 'source-over';
+  const alpha = c.getImageData(0, 0, WALL_W, WALL_H).data, color = PALETTE.indexOf(p.color);
+  for (let i = 0; i < GW * GH; i++) {
+    const x = i % GW, y = Math.floor(i / GW), a = alpha[((y * CELL + 2) * WALL_W + x * CELL + 2) * 4 + 3] / 255;
+    p.cov[i] = p.amt[i] = p.layer.fresh[i] = a;
+    if (a > 0) p.col[i] = color;
+  }
+}
+prepare();
+
+// ---------- показ ----------
+const views = VARIANTS.map((v, n) => {
+  const figure = document.createElement('figure'), canvas = document.createElement('canvas'), caption = document.createElement('figcaption');
+  canvas.width = WALL_W;
+  canvas.height = WALL_H;
+  caption.textContent = v.name;
+  figure.append(canvas, caption);
+  document.getElementById('main').append(figure);
+  const overlay = document.createElement('canvas');
+  overlay.width = WALL_W;
+  overlay.height = WALL_H;
+  return { v, n, figure, canvas, overlay, ctx: canvas.getContext('2d') };
+});
+
+let shown = 5, version = -1, paths = null;
+const nav = document.getElementById('nav');
+const tabs = [...VARIANTS.map((v, n) => [v.name, n]), ['Все сразу', -1]].map(([label, n]) => {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => show(n);
+  nav.append(b);
+  return { b, n };
+});
+const reset = document.createElement('button');
+reset.textContent = 'Сбросить стену';
+reset.onclick = () => location.reload();
+nav.append(reset);
+
+function show(n) {
+  shown = n;
+  document.getElementById('main').classList.toggle('all', n < 0);
+  for (const view of views) view.figure.hidden = n >= 0 && view.n !== n;
+  for (const tab of tabs) tab.b.classList.toggle('on', tab.n === n);
+}
+show(-1);
+addEventListener('keydown', e => {
+  if (e.code === 'KeyA') show(-1);
+  if (/^(Digit|Numpad)[0-5]$/.test(e.code)) show(+e.code.at(-1));
+});
+
+const pointer = { x: 0, y: 0 };
+let down = false;
+for (const { canvas } of views) {
+  const move = e => {
+    const r = canvas.getBoundingClientRect();
+    pointer.x = (e.clientX - r.left) * WALL_W / r.width;
+    pointer.y = (e.clientY - r.top) * WALL_H / r.height;
+  };
+  canvas.addEventListener('pointerdown', e => { if (e.button !== 0) return; canvas.setPointerCapture(e.pointerId); move(e); down = true; });
+  canvas.addEventListener('pointermove', move);
+}
+addEventListener('pointerup', () => down = false);
+addEventListener('blur', () => down = false);
+
+function rebuild() {
+  const { map } = p.flaws(p.layer, false, p.cut);
+  const empty = blobPath(i => map[i] === 1), thin = blobPath(i => map[i] === 2), both = blobPath(i => map[i] > 0);
+  paths = { empty, thin, both };
+  for (const { v, overlay } of views) {
+    const c = overlay.getContext('2d');
+    c.clearRect(0, 0, WALL_W, WALL_H);
+    c.fillStyle = `rgba(16,8,18,${v.dim})`;
+    c.fillRect(0, 0, WALL_W, WALL_H);
+    v.draw(c, empty, thin, both);
+  }
+}
+
+let last = 0, built = 0;
+requestAnimationFrame(function frame(now) {
+  const dt = Math.min(0.05, (now - (last || now)) / 1000);
+  last = now;
+  p.pressure = 100;
+  p.update(dt, pointer, down, false);
+  p.updateDrips(dt);
+  if (p.version !== version && now - built > 120) { version = p.version; built = now; rebuild(); }
+  for (const { v, figure, ctx, overlay } of views) {
+    if (figure.hidden) continue;
+    ctx.fillStyle = '#8b8790';
+    ctx.fillRect(0, 0, WALL_W, WALL_H);
+    p.paintOn(ctx, 0, 0, WALL_W, WALL_H, now / 1000, false);
+    ctx.globalAlpha = GUIDE_ALPHA; ctx.drawImage(p.guide, 0, 0);
+    ctx.globalAlpha = CONTOUR_ALPHA; ctx.drawImage(p.contour, 0, 0);
+    // мерцание как в игре; «рентген» пульсирует заметнее
+    ctx.globalAlpha = v.pulse ? 0.8 + 0.2 * Math.sin(now / 320) : 0.84 + 0.16 * Math.sin(now / 170);
+    ctx.drawImage(overlay, 0, 0);
+    ctx.globalAlpha = 1;
+  }
+  requestAnimationFrame(frame);
+});
+}
+</script>
+</body>
+</html>
